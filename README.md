@@ -1,69 +1,57 @@
 # RV32IM 어셈블러
 
-단일 RISC-V 어셈블리 소스를 읽어 CPUlator에서 실행할 수 있는 리틀엔디안 raw 바이너리를 만드는 C 프로그램입니다. 적재 시작 주소는 `0x00010000`입니다.
-
-과제의 기준 입력은 [examples/baseline.s](examples/baseline.s)입니다. 산술, 전방 분기, 정지 루프와 초기화된 데이터가 작은 파일 하나에 들어 있어 파싱부터 바이너리 배치까지 확인할 수 있습니다.
+RISC-V 어셈블리 소스(`.s`)를 읽어 CPUlator(`rv32-de10-lite`)에서 실행할 수 있는 raw 바이너리(`.bin`)를 만드는 C 프로그램입니다. 바이너리는 `0x00010000`에 올려 실행합니다.
 
 ## 실행
 
-프로젝트 루트에서 다음 명령을 실행합니다.
-
 ```sh
-make
-./read_asm examples/baseline.s
-hexdump -C baseline.bin
-make test
+make                              # read_asm 빌드
+./read_asm examples/asm_example1.s   # 현재 폴더에 asm_example1.bin 생성
+make test                         # 단위 테스트
 ```
 
-입력 경로의 마지막 파일명을 기준으로 현재 작업 폴더에 `.bin`을 생성합니다. 성공하면 터미널에 메시지를 출력하지 않습니다. `make test`에 보이는 오류 진단 중 일부는 실패해야 하는 입력을 확인하는 테스트에서 출력됩니다.
+성공하면 아무것도 출력하지 않고, 오류가 있으면 줄 번호와 함께 메시지를 출력하고 `.bin`을 만들지 않습니다. `make test` 중에 보이는 오류 메시지는 일부러 잘못된 입력을 넣은 테스트에서 나온 것입니다.
 
-| 파일                    | 사용 시점          | 역할                                                    |
-| ----------------------- | ------------------ | ------------------------------------------------------- |
-| `read_asm`            | 맥 터미널에서 실행 | `make`가 빌드한 어셈블러                              |
-| `first.s`             | 최초 출력 점검     | `addi` 세 줄을 입력하는 12바이트 테스트               |
-| `examples/baseline.s` | 배치까지 점검      | 라벨, 분기, `.text`, `.data`, `.word`를 함께 확인 |
-| `baseline.bin`        | CPUlator에 적재    | 위 소스를 변환한 36바이트의 RISC-V raw 이미지           |
+CPUlator에서는 Memory 창의 **Load/Save Memory**에서 형식을 **Raw**, 시작 주소를 `0x00010000`으로 두고 `.bin`을 불러온 뒤, `pc`를 `0x00010000`으로 맞추고 실행합니다.
 
-프로그램은 C11 컴파일러와 `make`로 빌드합니다. 입력 경로를 인자로 하나 넘겨 실행합니다. 시작 주소를 설정한 뒤 CPUlator의 **Memory → Load from file**에서 생성된 바이너리를 선택합니다. [CPUlator 메모리 적재 문서](https://cpulator.01xz.net/doc/#loading-and-saving-memory-contents)
+| 파일 | 내용 |
+| ---- | ---- |
+| `first.s` | `addi` 세 줄짜리 첫 테스트 입력 |
+| `examples/baseline.s` | 라벨, 분기, `.text`/`.data`를 함께 쓰는 작은 입력 |
+| `examples/asm_example1~4.s` | 배포 예제 4개 (산술식과 `mret`을 바꾼 버전) |
+| `examples/expanded/` | 산술식을 바꾸기 전의 비교용 사본 |
+| `asm_example1~4.bin` | 예제를 어셈블한 결과 |
 
-CPUlator의 `rv32-de10-lite` 시스템에서 Memory의 파일 형식을 **Raw**, 시작 주소와 레지스터 `pc`를 각각 `0x00010000`으로 설정합니다. `baseline.bin`을 로드하고 네 명령을 Step으로 실행하면 `t2 = 5`, `pc = 0x00010014`가 기대 결과입니다. [CPUlator 메모리 및 레지스터 문서](https://cpulator.01xz.net/doc/#memory-window)
+## 구현 범위
 
-## 현재 구현 범위
+- 명령: RV32I, M 확장, CSR 명령 6개. 과제의 56개 중 `ecall`, `ebreak`, `fence`, `mret`, `wfi`를 뺀 51개
+- 가상 명령: `li`, `la`, `mv`, `nop`, `not`, `neg`, `j`, `jr`, `jal label`, `call`, `ret`, `beqz`, `bnez`, `bgt`/`ble`/`bgtu`/`bleu`, `csrr`/`csrw`/`csrsi`/`csrci` 등
+- 지시어: `.text`, `.data`, `.bss`, `.globl`/`.global`, `.equ`, `.byte`, `.half`, `.word`, `.ascii`, `.asciz`, `.space`, `.align`
+- 미리 정의된 심볼: `TEXT_START`, `_data_start`, `_bss_start`, `_bss_end`, `_stack_top`
+- 하지 않은 것: 산술식(`1 << 16` 등), `.lst` 출력(선택 사항), 위 시스템 명령 5개
 
-- R/I/S/B/U/J 인코딩과 일반 정수, 메모리, 분기, 점프 명령, CSR 명령 6종을 지원합니다. 실제 명령 테이블 56개 중 51개를 처리합니다.
-- 라벨과 `.equ` 상수를 등록하고, 분기·점프의 라벨은 대상 주소에서 현재 명령 주소를 뺀 오프셋으로 바꿉니다.
-- `.text`, `.data`, `.bss`, `.globl`·`.global`, `.equ`, `.byte`, `.half`, `.word`, `.ascii`, `.asciz`, `.space`, `.align`을 처리합니다.
-- 테이블에 등록된 가상 명령어 23종과 피연산자 하나를 쓰는 `jal label`을 지원합니다. `li`는 값에 따라 한 명령 또는 두 명령, `la`는 두 명령으로 확장합니다.
-- 구현하지 않은 것은 시스템 명령 `ecall`, `ebreak`, `fence`, `mret`, `wfi`와 일반 산술식, 선택 사항인 `.lst` 출력입니다. 배포 예제에서는 산술식을 미리 계산한 상수로, `mret`을 `.word 0x30200073`으로 바꿨습니다(교수님이 허용한 범위의 수정). 나머지 네 시스템 명령은 예제에 나오지 않습니다.
-- `examples/asm_example1~4.s` 네 개가 모두 바이너리를 생성합니다(716, 796, 884, 2,380바이트). `examples/expanded/`는 산술식 치환 전의 비교용 사본이라 1·3·4번이 산술식에서 오류를 냅니다. [예제별 확인 결과](docs/RESULTS.md#배포-예제-진행-상태)
+배포 예제는 산술식을 계산한 상수로, `mret`을 `.word 0x30200073`으로 바꿔서 어셈블했습니다(교수님이 허용한 범위). 네 예제 모두 바이너리가 생성되고, CPUlator로 어셈블한 결과와 기계어가 같습니다. 자세한 내용은 [검증 결과](docs/RESULTS.md#배포-예제)에 있습니다.
 
-### 모듈 사이의 데이터 흐름
+## 구조
 
-1. `parse_line()`이 입력 줄을 `ParsedLine`으로 나눕니다. 아직 숫자로 읽지 않은 피연산자와 라벨 이름은 원본 줄 버퍼를 가리킵니다.
-2. `collect_layout()`이 상수와 섹션 크기를 계산하고 라벨의 절대 주소를 확정합니다. `.data`와 `.bss`의 시작은 각각 이전 섹션 끝을 16바이트 경계로 올린 주소입니다.
-3. 출력 단계에서 `parse_instruction()`이 실제 명령의 문자열 피연산자를 정수로 바꿉니다. 가상 명령은 `expand_pseudo()`가 실제 명령으로 바꾸고, `encode_instruction()`이 포맷별 비트 배치로 32비트 워드를 만듭니다.
-4. `write_word_le()`가 명령어 워드를 하위 바이트부터 기록합니다. 데이터 지시어도 같은 출력 파일에 배치하고, 성공한 경우에 최종 `.bin` 이름으로 바꿉니다.
+어셈블은 두 번에 나눠 진행합니다. 먼저 전체 파일을 훑어 `.equ` 값, 섹션 크기, 라벨 주소를 정하고(`collect_layout()`), 그다음 줄마다 명령을 해석해 32비트 워드로 만들어 씁니다. `.data`와 `.bss`는 각각 앞 섹션 끝을 16바이트 경계로 올린 곳에서 시작합니다.
 
-| 파일 묶음                                                             | 역할                                                      |
-| --------------------------------------------------------------------- | --------------------------------------------------------- |
-| `main.c`, `src/layout.*`                                          | 파일 제어, 라벨 주소 수집, 섹션 배치, 최종 파일 크기 결정 |
-| `src/parse.*`, `src/operands.h`, `src/values.*`                 | 입력 문법 처리와 포맷별 피연산자 변환                     |
-| `src/*_table.h`, `src/format_finder.c`, `src/register_helper.c` | 명령 메타데이터,레지스터,지시어 조회                      |
-| `src/pseudo.c`, `src/pseudo_table.h`                              | 가상 명령 크기 계산과 실제 명령으로 확장                  |
-| `src/encode.*`, `src/directives.*`, `src/output.*`              | 명령 워드 조립, 데이터 생성, 리틀엔디안 출력              |
-| `tests/unit.c`                                                      | 단위 테스트                                               |
+| 파일 | 역할 |
+| ---- | ---- |
+| `main.c`, `src/layout.*` | 파일 처리, 라벨 주소 계산, 섹션 배치 |
+| `src/parse.*`, `src/operands.h`, `src/values.*` | 줄 나누기, 피연산자와 숫자 해석 |
+| `src/*_table.h`, `src/format_finder.c`, `src/register_helper.c` | 명령·레지스터·지시어·CSR 표와 조회 |
+| `src/pseudo.c`, `src/pseudo_table.h` | 가상 명령을 실제 명령으로 바꾸기 |
+| `src/encode.*`, `src/directives.*`, `src/output.*` | 명령 인코딩, 데이터 생성, 파일 쓰기 |
+| `tests/unit.c` | 단위 테스트 |
 
-## 제출 문서
+## 문서
 
-- [구현 과정 및 오류 수정 기록](docs/PROCESS.md)
-- [검증 방법 및 결과](docs/RESULTS.md)
-- [AI 사용 범위 및 초기·검증 프롬프트](docs/AI_PROMPTS.md)
-
-구현 과정 문서에는 단계별 설계와 오류를 좁혀 간 방법을, 검증 결과 문서에는 실행 명령과 실제 관찰값을 적었습니다. AI 사용 문서에는 작업 분담과 개발 순서에 따라, Safari의 ChatGPT에서 질문을 보내고 답변을 받은 화면을 담았습니다.
+- [구현 과정과 오류 수정](docs/PROCESS.md)
+- [검증 방법과 결과](docs/RESULTS.md)
+- [AI 사용 범위와 프롬프트](docs/AI_PROMPTS.md): ChatGPT에 보낸 질문과 답변 화면
 
 ## 파일 구조
-
-프로젝트 루트에서 `tree --dirsfirst --noreport -I 'read_asm|*.bin|실습|RV32IM_구현_가이드.md|RV32IM_축소_구현_계획.md'`로 제출 소스와 문서 구조를 확인했습니다.
 
 ```text
 .
